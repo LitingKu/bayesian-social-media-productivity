@@ -1,3 +1,7 @@
+# Main analysis: data cleaning, EDA, Bayesian linear regression (conjugate Normal-Inverse-Gamma
+# priors, fit with MCMCpack::MCMCregress), and report Figures 2-4.
+# Run from the repository's top-level folder.
+
 ############################################################
 ## 0. Setup: load data and basic preprocessing
 ############################################################
@@ -75,7 +79,7 @@ for (v in numeric_vars) {
   print(summary(dat[[v]]))
 }
 dat_numeric <- dat %>%
-  select(all_of(numeric_vars)) %>%
+  dplyr::select(all_of(numeric_vars)) %>%
   pivot_longer(cols = everything(), names_to = "variable", values_to = "value")
 # 2). Histograms for all numeric variables
 ggplot(dat_numeric, aes(x = value)) +
@@ -110,7 +114,7 @@ for (v in outcome_vars) {
   cat("Variable:", v, "\n")
   print(summary(dat[[v]])) }
 dat_outcome <- dat %>%
-  select(all_of(outcome_vars)) %>%
+  dplyr::select(all_of(outcome_vars)) %>%
   pivot_longer(cols = everything(),
                names_to = "variable",
                values_to = "value")
@@ -178,7 +182,7 @@ for (v in cat_vars) {
 ## Evaluate multicollinearity (important for Bayesian linear regression).
 library(corrplot)
 cor_mat <- dat %>%
-  select(all_of(numeric_vars),
+  dplyr::select(all_of(numeric_vars),
          all_of(c("perceived_productivity_score", "actual_productivity_score"))) %>% cor(use = "pairwise.complete.obs")
 corrplot(cor_mat, method = "color", type = "upper", tl.cex = 0.7, number.cex = 0.7)
 cor(dat$actual_productivity_score, dat$perceived_productivity_score, use="pairwise")
@@ -274,6 +278,29 @@ model_actual <- MCMCregress(
   d0     = 0.001
 )
 summary(model_actual)
+# Extract summary from MCMCregress object
+sum_actual <- summary(model_actual)
+
+# Convert coefficient table to data frame
+coef_table_actual <- as.data.frame(sum_actual$statistics)
+ci_table_actual   <- as.data.frame(sum_actual$quantiles)
+
+# Combine statistics + CI
+posterior_table_actual <- cbind(
+  Parameter = rownames(coef_table_actual),
+  coef_table_actual,
+  LCI = ci_table_actual[, "2.5%"],
+  UCI = ci_table_actual[, "97.5%"]
+)
+posterior_table_actual <- posterior_table_actual %>%
+  mutate(
+    Significant = ifelse(LCI > 0 | UCI < 0, "YES", "NO")
+  )
+
+posterior_table_actual
+
+
+
 
 # perceived 
 model_perceived <- MCMCregress(
@@ -301,6 +328,186 @@ model_perceived <- MCMCregress(
   d0     = 0.001
 )
 summary(model_perceived)
+sum_perceived <- summary(model_perceived)
+
+# Convert coefficient table to data frame
+coef_table_perceived <- as.data.frame(sum_perceived$statistics)
+ci_table_perceived   <- as.data.frame(sum_perceived$quantiles)
+
+# Combine statistics + CI
+posterior_table_perceived <- cbind(
+  Parameter = rownames(coef_table_perceived),
+  coef_table_perceived,
+  LCI = ci_table_perceived[, "2.5%"],
+  UCI = ci_table_perceived[, "97.5%"]
+)
+posterior_table_perceived <- posterior_table_perceived %>%
+  mutate(
+    Significant = ifelse(LCI > 0 | UCI < 0, "YES", "NO")
+  )
+
+posterior_table_perceived
+
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+
+# ---- Actual model ----
+sum_a <- summary(model_actual)
+
+stats_a  <- sum_a$statistics
+quants_a <- sum_a$quantiles
+
+post_actual <- data.frame(
+  Parameter = rownames(stats_a),
+  Mean      = stats_a[, "Mean"],
+  SD        = stats_a[, "SD"],
+  CI_lower  = quants_a[, "2.5%"],
+  CI_upper  = quants_a[, "97.5%"],
+  row.names = NULL
+)
+
+post_actual <- post_actual %>%
+  filter(!(Parameter %in% c("(Intercept)", "sigma2"))) %>%
+  mutate(
+    sign_dir = case_when(
+      CI_lower > 0 ~ "Positive (not include 0)",
+      CI_upper < 0 ~ "Negative (not include 0)",
+      TRUE         ~ "Neutral (include 0)"
+    )
+  )
+
+# ---- Perceived model ----
+sum_p <- summary(model_perceived)
+
+stats_p  <- sum_p$statistics
+quants_p <- sum_p$quantiles
+
+post_perceived <- data.frame(
+  Parameter = rownames(stats_p),
+  Mean      = stats_p[, "Mean"],
+  SD        = stats_p[, "SD"],
+  CI_lower  = quants_p[, "2.5%"],
+  CI_upper  = quants_p[, "97.5%"],
+  row.names = NULL
+)
+
+post_perceived <- post_perceived %>%
+  filter(!(Parameter %in% c("(Intercept)", "sigma2"))) %>%
+  mutate(
+    sign_dir = case_when(
+      CI_lower > 0 ~ "Positive (not include 0)",
+      CI_upper < 0 ~ "Negative (not include 0)",
+      TRUE         ~ "Neutral (include 0)"
+    )
+  )
+# Order based on absolute Actual effect
+var_order <- post_actual %>%
+  arrange(abs(Mean)) %>%
+  pull(Parameter)
+
+# Apply same ordering to both tables
+post_actual$Parameter    <- factor(post_actual$Parameter, levels = var_order)
+post_perceived$Parameter <- factor(post_perceived$Parameter, levels = var_order)
+
+p_actual <- ggplot(post_actual,
+                   aes(x = Mean, y = Parameter,
+                       xmin = CI_lower, xmax = CI_upper,
+                       color = sign_dir)) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_pointrange() +
+  scale_color_manual(values = c(
+    "Positive (not include 0)" = "#1b9e77",
+    "Negative (not include 0)" = "#d95f02",
+    "Neutral (include 0)"  = "gray40"
+  )) +
+  labs(
+    title = "Actual Productivity Score",
+    x = "Posterior Mean (95% CI)", y = NULL, color = "Effect"
+  ) +
+  theme_bw(base_size = 12)
+p_perceived <- ggplot(post_perceived,
+                      aes(x = Mean, y = Parameter,
+                          xmin = CI_lower, xmax = CI_upper,
+                          color = sign_dir)) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_pointrange() +
+  scale_color_manual(values = c(
+    "Positive (not include 0)" = "#1b9e77",
+    "Negative (not include 0)" = "#d95f02",
+    "Neutral (include 0)"  = "gray40"
+  )) +
+  labs(
+    title = "Perceived Productivity Score",
+    x = "Posterior Mean (95% CI)", y = NULL, color = "Effect"
+  ) +
+  theme_bw(base_size = 12)
+combined_plot <- p_actual | p_perceived  # patchwork side-by-side
+combined_plot #Fig2
+
+
+# Density Plot
+library(tidyr)
+
+# Convert draws to long format
+draws_df_actual <- as.data.frame(model_actual) %>%
+  mutate(iter = row_number()) %>%
+  pivot_longer(
+    cols = -iter,
+    names_to = "Parameter",
+    values_to = "value"
+  )
+
+# choose a subset to plot (edit this list as you like)
+params_to_show <- c("job_satisfaction_score",
+                    "job_typeUnemployed",
+                    "log_social_media_time",
+                    "genderMale")
+
+gg_dens_actual <- draws_df_actual %>%
+  filter(Parameter %in% params_to_show) %>%
+  ggplot(aes(x = value)) +
+  geom_density() +
+  facet_wrap(~ Parameter, scales = "free", ncol = 2) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  labs(
+    x = "Posterior Draw",
+    y = "Density",
+    title = "Posterior Distributions for Selected Coefficients (Actual)"
+  ) +
+  theme_bw(base_size = 12)
+
+gg_dens_actual
+
+
+# Convert draws to long format
+draws_df_perceived <- as.data.frame(model_perceived) %>%
+  mutate(iter = row_number()) %>%
+  pivot_longer(
+    cols = -iter,
+    names_to = "Parameter",
+    values_to = "value"
+  )
+
+
+gg_dens_perceived <- draws_df_perceived %>%
+  filter(Parameter %in% params_to_show) %>%
+  ggplot(aes(x = value)) +
+  geom_density() +
+  facet_wrap(~ Parameter, scales = "free", ncol = 2) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  labs(
+    x = "Posterior Draw",
+    y = "Density",
+    title = "Posterior Distributions for Selected Coefficients (Perceived)"
+  ) +
+  theme_bw(base_size = 12)
+
+gg_dens_perceived
+
+combined_gg_dens_plot <- gg_dens_actual| gg_dens_perceived # patchwork side-by-side
+combined_gg_dens_plot #Fig3
+
 
 # predict
 new_case <- data.frame(
@@ -358,7 +565,53 @@ pred_CI   <- quantile(y_pred, c(0.025, 0.975))
 pred_mean
 pred_CI
 
-# Graphs
+
+ppd_df <- data.frame(y_pred = y_pred)
+
+pred_mean <- mean(y_pred)
+pred_CI   <- quantile(y_pred, c(0.025, 0.975))
+
+gg_ppd_hist_actual <- ggplot(ppd_df, aes(x = y_pred)) +
+  geom_histogram(aes(y = ..density..), bins = 40, alpha = 0.5) +
+  geom_density(linewidth = 1) +
+  geom_vline(xintercept = pred_mean, linetype = "solid") +
+  geom_vline(xintercept = pred_CI[1], linetype = "dashed") +
+  geom_vline(xintercept = pred_CI[2], linetype = "dashed") +
+  labs(
+    x = "Posterior Predictive Draws for Actual Productivity",
+    y = "Density",
+    title = "Posterior Predictive Distribution",
+    subtitle = paste0(
+      "Mean = ", round(pred_mean, 2),
+      ", 95% PI = [", round(pred_CI[1], 2), ", ",
+      round(pred_CI[2], 2), "]"
+    )
+  ) +
+  theme_bw(base_size = 12)
+
+gg_ppd_hist_actual
+
+
+
+post <- as.data.frame(model_perceived)
+coef_names <- setdiff(names(post), "sigma2")
+beta_draws   <- as.matrix(post[, coef_names, drop = FALSE])
+sigma2_draws <- post$sigma2
+# linear predictor
+mu_pred <- beta_draws %*% t(X_new)
+# draw error term
+eps <- rnorm(n = length(sigma2_draws), mean = 0, sd = sqrt(sigma2_draws))
+# posterior predictive draws
+y_pred <- as.numeric(mu_pred) + eps
+pred_mean <- mean(y_pred)
+pred_CI   <- quantile(y_pred, c(0.025, 0.975))
+pred_mean
+pred_CI
+
+
+
+
+
 library(ggplot2)
 
 ppd_df <- data.frame(y_pred = y_pred)
@@ -388,212 +641,3 @@ gg_ppd_hist_perceived <- ggplot(ppd_df, aes(x = y_pred)) +
 gg_ppd_hist_perceived
 combined_gg_ppd_hist <- gg_ppd_hist_actual| gg_ppd_hist_perceived # patchwork side-by-side
 combined_gg_ppd_hist #Fig4
-
-
-# Interaction terms- exploratory only
-
-############################################################
-## 0. Setup & Data Loading
-############################################################
-library(tidyverse)
-library(naniar)
-library(MCMCpack)
-library(car)
-library(mgcv)
-
-# Load data
-dat <- read.csv("data/social_media_vs_productivity.csv",
-                header = TRUE, stringsAsFactors = FALSE)
-
-## Convert types
-dat$gender <- factor(dat$gender)
-dat$job_type <- factor(dat$job_type)
-dat$social_platform_preference <- factor(dat$social_platform_preference)
-
-dat$uses_focus_apps <- dat$uses_focus_apps == "True"
-dat$has_digital_wellbeing_enabled <- dat$has_digital_wellbeing_enabled == "True"
-
-
-############################################################
-## 1. Missing data handling
-############################################################
-
-impute_median <- function(x) {
-  x[is.na(x)] <- median(x, na.rm = TRUE); return(x)
-}
-
-num_vars <- c(
-  "daily_social_media_time",
-  "perceived_productivity_score",
-  "actual_productivity_score",
-  "stress_level",
-  "sleep_hours",
-  "screen_time_before_sleep",
-  "job_satisfaction_score"
-)
-
-dat[num_vars] <- lapply(dat[num_vars], impute_median)
-
-
-############################################################
-## 2. Create transformed variables
-############################################################
-
-dat <- dat %>%
-  mutate(
-    log_social_media_time        = log1p(daily_social_media_time),
-    log_screen_time_before_sleep = log1p(screen_time_before_sleep),
-    work_hours_sq                = work_hours_per_day^2,
-    sleep_hours_sq               = sleep_hours^2
-  )
-
-
-############################################################
-## 3. Standardize continuous predictors (IMPORTANT!)
-############################################################
-
-cont_vars <- c(
-  "log_social_media_time", "number_of_notifications",
-  "work_hours_per_day", "work_hours_sq",
-  "sleep_hours", "sleep_hours_sq",
-  "log_screen_time_before_sleep",
-  "weekly_offline_hours", "stress_level",
-  "job_satisfaction_score",
-  "days_feeling_burnout_per_month",
-  "breaks_during_work", "coffee_consumption_per_day",
-  "age"
-)
-
-dat[cont_vars] <- lapply(dat[cont_vars], scale)
-
-
-############################################################
-## 4. Add Interaction Terms (Key Improvement)
-############################################################
-
-dat <- dat %>%
-  mutate(
-    # Theoretically meaningful interactions
-    int_socialmedia_jobsat = log_social_media_time * job_satisfaction_score,
-    int_stress_sleep       = stress_level * sleep_hours
-  )
-
-
-############################################################
-## 5. Bayesian Linear Regression (with interactions)
-############################################################
-
-formula_actual <- actual_productivity_score ~
-  log_social_media_time +
-  number_of_notifications +
-  work_hours_per_day + work_hours_sq +
-  sleep_hours + sleep_hours_sq +
-  log_screen_time_before_sleep +
-  weekly_offline_hours +
-  stress_level +
-  job_satisfaction_score +
-  days_feeling_burnout_per_month +
-  breaks_during_work +
-  coffee_consumption_per_day +
-  age +
-  gender + job_type +
-  uses_focus_apps + has_digital_wellbeing_enabled +
-  int_socialmedia_jobsat +   # INTERACTION 1
-  int_stress_sleep           # INTERACTION 2
-
-formula_perceived <- perceived_productivity_score ~
-  log_social_media_time +
-  number_of_notifications +
-  work_hours_per_day + work_hours_sq +
-  sleep_hours + sleep_hours_sq +
-  log_screen_time_before_sleep +
-  weekly_offline_hours +
-  stress_level +
-  job_satisfaction_score +
-  days_feeling_burnout_per_month +
-  breaks_during_work +
-  coffee_consumption_per_day +
-  age +
-  gender + job_type +
-  uses_focus_apps + has_digital_wellbeing_enabled +
-  int_socialmedia_jobsat +
-  int_stress_sleep
-
-
-# Fit Bayesian model with weak priors
-model_actual <- MCMCregress(
-  formula_actual,
-  data = dat,
-  burnin = 2000, mcmc = 8000, thin = 5,
-  b0 = 0,
-  B0 = 0.01,   # BETTER PRIOR: not too vague
-  c0 = 0.001,
-  d0 = 0.001
-)
-
-model_perceived <- MCMCregress(
-  formula_perceived,
-  data = dat,
-  burnin = 2000, mcmc = 8000, thin = 5,
-  b0 = 0,
-  B0 = 0.01,   # same prior
-  c0 = 0.001,
-  d0 = 0.001
-)
-
-summary(model_actual)
-summary(model_perceived)
-
-
-############################################################
-## 6. Posterior Predictive Distribution
-############################################################
-
-# Build representative new case
-new_case <- data.frame(
-  log_social_media_time        = 0,  # because scaled
-  number_of_notifications      = 0,
-  work_hours_per_day           = 0,
-  work_hours_sq                = 0,
-  sleep_hours                  = 0,
-  sleep_hours_sq               = 0,
-  log_screen_time_before_sleep = 0,
-  weekly_offline_hours         = 0,
-  stress_level                 = 0,
-  job_satisfaction_score       = 0,
-  days_feeling_burnout_per_month = 0,
-  breaks_during_work           = 0,
-  coffee_consumption_per_day   = 0,
-  age                          = 0,
-  gender = factor(names(sort(table(dat$gender), decreasing = TRUE))[1],
-                  levels = levels(dat$gender)),
-  job_type = factor(names(sort(table(dat$job_type), decreasing = TRUE))[1],
-                    levels = levels(dat$job_type)),
-  uses_focus_apps = FALSE,
-  has_digital_wellbeing_enabled = FALSE,
-  int_socialmedia_jobsat = 0,
-  int_stress_sleep = 0
-)
-
-# Matrix for new case
-X_new <- model.matrix(formula_actual, data = new_case)
-
-# Extract posterior draws
-post <- as.data.frame(model_actual)
-beta_draws   <- as.matrix(post[, colnames(post) != "sigma2"])
-sigma2_draws <- post$sigma2
-
-# Linear predictor
-mu_pred <- beta_draws %*% t(X_new)
-
-# Add error term
-eps <- rnorm(n = length(sigma2_draws), mean = 0, sd = sqrt(sigma2_draws))
-
-y_pred <- as.numeric(mu_pred) + eps
-
-pred_mean <- mean(y_pred)
-pred_CI   <- quantile(y_pred, c(0.025, 0.975))
-
-pred_mean
-pred_CI
-

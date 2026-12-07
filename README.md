@@ -24,6 +24,8 @@ lifestyle patterns. The CSV is included in [`data/`](data/).
   separately for actual and perceived productivity
 - **Inference:** posterior means and 95% credible intervals for each predictor, and the
   posterior predictive distribution for a new case
+- **Sensitivity:** exploratory models with interaction terms (social media time × job
+  satisfaction, stress × sleep), which were not significant
 
 ## Findings
 
@@ -36,17 +38,19 @@ Full results are in the [report](report/Bayesian_Final_Report.pdf).
 ## Repository
 
 ```
-R/analysis.R      data cleaning, exploratory analysis, Bayesian models, posterior predictive checks
-R/plotting.R      group-comparison figures (by gender and job type)
-figures/          figures used in the report
-report/           final report (PDF)
-data/             Kaggle dataset (CSV)
+R/01_bayesian_models.R      data cleaning, exploratory analysis, Bayesian models, Figures 2-4
+R/02_interaction_models.R   exploratory models with interaction terms
+R/fig1_group_comparisons.R  Figure 1: distributions by gender and job type
+figures/                    figures used in the report
+report/                     final report (PDF)
+data/                       Kaggle dataset (CSV)
 ```
 
 ## How to run
 
-1. Install the R packages: `tidyverse`, `naniar`, `MCMCpack`, `car`, `mgcv`, `corrplot`.
-2. From the repository's top-level folder, run `R/analysis.R`, then `R/plotting.R`.
+1. Install the R packages: `tidyverse`, `naniar`, `MCMCpack`, `car`, `mgcv`, `corrplot`, `patchwork`.
+2. From the repository's top-level folder, run `R/01_bayesian_models.R`; optionally run
+   `R/02_interaction_models.R` and `R/fig1_group_comparisons.R`.
 
 ## References
 
